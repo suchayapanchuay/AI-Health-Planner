@@ -1,0 +1,59 @@
+type User @table {
+  displayName: String!
+  createdAt: Timestamp!
+  email: String
+  height: Float
+  weight: Float
+  dateOfBirth: Date
+  gender: String
+}
+
+type Meal @table {
+  user: User!
+  mealName: String!
+  mealDate: Date!
+  createdAt: Timestamp!
+  mealType: String
+  notes: String
+}
+
+type FoodItem @table {
+  foodName: String!
+  calories: Int!
+  protein: Float!
+  carbohydrates: Float!
+  fat: Float!
+  servingSize: Float
+  unit: String
+}
+
+type MealFoodItem @table(key: ["meal", "foodItem"]) {
+  meal: Meal!
+  foodItem: FoodItem!
+  quantity: Float!
+  createdAt: Timestamp!
+}
+
+type Workout @table {
+  user: User!
+  workoutName: String!
+  workoutDate: Date!
+  createdAt: Timestamp!
+  durationMinutes: Int
+  notes: String
+}
+
+type Exercise @table {
+  exerciseName: String!
+  muscleGroup: String
+  description: String
+}
+
+type WorkoutExercise @table(key: ["workout", "exercise"]) {
+  workout: Workout!
+  exercise: Exercise!
+  sets: Int!
+  reps: Int!
+  weight: Float!
+  createdAt: Timestamp!
+}
