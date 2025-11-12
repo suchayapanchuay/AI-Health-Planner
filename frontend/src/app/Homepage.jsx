@@ -1,7 +1,8 @@
 // src/app/Homepage.jsx
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Header from "./Header";
 import { useNavigate } from "react-router-dom";
+import { api, saveToken } from "./api";
 
 const THEME = {
   pageBg: "#F7F3EE",
@@ -100,11 +101,63 @@ const StepRow = ({ step, text, bg, color }) => (
 
 export default function Homepage() {
   const navigate = useNavigate();
+  const [health, setHealth] = useState({ ok: false, msg: "Checking..." });
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await api.health(); // GET /health
+        setHealth({ ok: true, msg: typeof res === "string" ? res : res?.status || "OK" });
+      } catch (e) {
+        setHealth({ ok: false, msg: e.message });
+      }
+    })();
+  }, []);
+
+  async function handleStart() {
+    try {
+      const { token } = await api.startAnonSession(); // POST /session/anon
+      saveToken(token);
+      navigate("/goal");
+    } catch (e) {
+      alert("เริ่มใช้งานไม่สำเร็จ: " + e.message);
+    }
+  }
 
   return (
     <Page>
       {/* Sticky Header + Scroll-Spy อยู่ใน Header.jsx */}
       <Header />
+
+      {/* Backend status badge */}
+      <div style={{ position: "sticky", top: 0, zIndex: 5 }}>
+        <Container style={{ paddingTop: 8, paddingBottom: 0 }}>
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 8,
+              background: health.ok ? "#DCFCE7" : "#FEE2E2",
+              color: health.ok ? "#065F46" : "#991B1B",
+              border: `1px solid ${health.ok ? "rgba(6,95,70,.25)" : "rgba(153,27,27,.25)"}`,
+              borderRadius: 999,
+              padding: "6px 12px",
+              fontSize: 12,
+              fontWeight: 700,
+            }}
+            title={health.msg}
+          >
+            <span
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 999,
+                background: health.ok ? "#16A34A" : "#EF4444",
+              }}
+            />
+          </div>
+        </Container>
+      </div>
 
       {/* ===================== HERO ===================== */}
       <section id="home" style={{ scrollMarginTop: 90 }}>
@@ -132,10 +185,9 @@ export default function Homepage() {
           </p>
 
           <div style={{ display: "flex", gap: 14, marginTop: 22 }}>
-            <PrimaryBtn onClick={() => navigate("/start")}>Get Started Free</PrimaryBtn>
+            <PrimaryBtn onClick={handleStart}>Get Started Free</PrimaryBtn>
             <SecondaryBtn
               onClick={() => {
-                // เลื่อนไปส่วน How It Works แบบสมูท
                 const el = document.getElementById("how");
                 if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
               }}
@@ -563,7 +615,6 @@ export default function Homepage() {
                     Get Started Free
                   </a>
                 </li>
-
               </ul>
             </div>
 

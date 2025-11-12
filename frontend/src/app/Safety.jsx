@@ -1,7 +1,8 @@
 // src/pages/SetupHealthSafety.jsx
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Header from "./Header";
 import { useNavigate } from "react-router-dom";
+import { api, loadToken, saveToken } from "./api";
 
 const THEME = {
   bg: "#FAF7F2",
@@ -10,7 +11,7 @@ const THEME = {
   muted: "#3A4A5E",
   accent: "#1F3A93",
   chipBg: "#EAE3DA",
-  activeChip: "#4A2E1E",     // Health/Safety tab (น้ำตาลเข้ม)
+  activeChip: "#4A2E1E",     // Health/Safety tab
   inputBg: "#EDE3D6",
   inputText: "#0B1A2D",
   border: "rgba(0,0,0,0.18)",
@@ -27,8 +28,65 @@ export default function SetupHealthSafety() {
   const [weeklySummary, setWeeklySummary] = useState(false);
   const [dailyReminders, setDailyReminders] = useState(false);
 
-  const goNext  = () => navigate("/setup/review");
-  const goHome  = () => navigate("/");
+  // UX state
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  // เตรียม session token ถ้ายังไม่มี
+  useEffect(() => {
+    (async () => {
+      try {
+        let token = loadToken?.();
+        if (!token) {
+          const { token: t } = await api.startAnonSession();
+          saveToken?.(t);
+        }
+      } catch (e) {
+        setStatusMsg("Cannot start session: " + (e?.message || "unknown error"));
+      }
+    })();
+  }, []);
+
+  const validate = () => {
+    if (!condition) return "Please choose a medical condition option.";
+    if (condition === "other" && !otherText.trim()) return "Please specify your condition.";
+    return "";
+  };
+
+  const goNext  = async () => {
+    const err = validate();
+    if (err) {
+      setStatusMsg(err);
+      return;
+    }
+    setSaving(true);
+    setStatusMsg("Saving your health & safety settings...");
+
+    try {
+      const token = loadToken?.();
+      const payload = {
+        condition: condition === "other" ? otherText.trim() : condition, // normalize
+        notifications: {
+          weekly_summary: !!weeklySummary,
+          daily_reminders: !!dailyReminders,
+        },
+      };
+      await api.saveHealthSafety(payload, token); // ⬅️ POST /onboarding/health_safety
+      localStorage.setItem("onboarding_health_safety", JSON.stringify({
+        condition: condition === "other" ? otherText.trim() : condition,
+        notifications: { weekly_summary: weeklySummary, daily_reminders: dailyReminders },
+      }));
+
+      setStatusMsg("Saved. Redirecting...");
+      navigate("/review");
+    } catch (e) {
+      setStatusMsg("Save failed: " + (e?.message || "unknown error"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const goBack  = () => navigate("/budget");
 
   return (
     <div
@@ -44,10 +102,35 @@ export default function SetupHealthSafety() {
         position: "relative",
       }}
     >
-      {/* สีตอนคลุมข้อความ (ไม่เป็นสีขาว) */}
+      {/* สีตอนคลุมข้อความ */}
       <style>{`::selection{background:#C6D8FF;color:#0B1A2D}`}</style>
 
       <Header />
+
+      {/* status bubble มุมขวาบน */}
+      {statusMsg && (
+        <div
+          style={{
+            position: "fixed",
+            top: 16,
+            right: 16,
+            fontSize: 12,
+            fontWeight: 700,
+            color: "#374151",
+            background: "rgba(0,0,0,0.04)",
+            border: `1px solid ${THEME.border}`,
+            borderRadius: 999,
+            padding: "6px 12px",
+            maxWidth: 420,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+          title={statusMsg}
+        >
+          {statusMsg}
+        </div>
+      )}
 
       <h3 style={{ marginTop: 24, color: THEME.text, fontSize: 22, fontWeight: 800 }}>
         Progress Stepper
@@ -90,12 +173,11 @@ export default function SetupHealthSafety() {
           border: `1px solid ${THEME.border}`,
           padding: "28px 36px 34px",
           textAlign: "left",
+          opacity: saving ? 0.85 : 1,
         }}
       >
-        {/* NOTE: ภาพตัวอย่างเขียนหัวข้อเป็น Budget & daily meals.
-            ถ้าต้องการเปลี่ยนเป็น Health & safety ให้แก้ข้อความบรรทัดล่างนี้ได้เลย */}
         <h2 style={{ color: THEME.text, fontSize: 22, fontWeight: 800, marginBottom: 18 }}>
-          Budget & daily meals.
+          Health & safety.
         </h2>
 
         {/* Medical conditions */}
@@ -117,6 +199,7 @@ export default function SetupHealthSafety() {
                 checked={condition === opt.key}
                 onChange={(e) => setCondition(e.target.value)}
                 style={{ accentColor: "#1F3A93" }}
+                disabled={saving}
               />
               <span>{opt.label}</span>
 
@@ -127,6 +210,7 @@ export default function SetupHealthSafety() {
                   onChange={(e) => setOtherText(e.target.value)}
                   placeholder="e.g., gout, thyroid"
                   style={inputStyle(200)}
+                  disabled={saving}
                 />
               )}
             </div>
@@ -143,6 +227,7 @@ export default function SetupHealthSafety() {
               checked={weeklySummary}
               onChange={(e) => setWeeklySummary(e.target.checked)}
               style={{ accentColor: "#1F3A93" }}
+              disabled={saving}
             />
             <span>Weekly summary</span>
           </label>
@@ -153,6 +238,7 @@ export default function SetupHealthSafety() {
               checked={dailyReminders}
               onChange={(e) => setDailyReminders(e.target.checked)}
               style={{ accentColor: "#1F3A93" }}
+              disabled={saving}
             />
             <span>Daily reminders (email/push)</span>
           </label>
@@ -168,20 +254,23 @@ export default function SetupHealthSafety() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          opacity: saving ? 0.7 : 1,
+          pointerEvents: saving ? "none" : "auto",
         }}
       >
         <div
-          onClick={() => navigate("/budget")}
+          onClick={goBack}
           style={{ display: "flex", alignItems: "center", gap: 8, color: THEME.accent, fontWeight: 700, cursor: "pointer" }}
         >
           <span style={{ fontSize: 20 }}>←</span> Back
         </div>
 
         <div
-          onClick={() => navigate("/review")}
+          onClick={goNext}
           style={{ display: "flex", alignItems: "center", gap: 8, color: THEME.accent, fontWeight: 700, cursor: "pointer" }}
+          title={saving ? "Saving..." : "Save and continue"}
         >
-          Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span> <span style={{ fontSize: 20 }}>→</span>
+          {saving ? "Saving..." : <>Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span> <span style={{ fontSize: 20 }}>→</span></>}
         </div>
       </div>
     </div>

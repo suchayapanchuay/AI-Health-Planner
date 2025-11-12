@@ -1,7 +1,8 @@
 // src/pages/SetupBudgetMeals.jsx
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Header from "./Header";
 import { useNavigate } from "react-router-dom";
+import { api, loadToken, saveToken } from "./api";
 
 const THEME = {
   bg: "#FAF7F2",
@@ -10,7 +11,7 @@ const THEME = {
   muted: "#3A4A5E",
   accent: "#1F3A93",
   chipBg: "#EAE3DA",
-  activeChip: "#22335B",     // Budget/Meals tab (น้ำเงินเข้ม)
+  activeChip: "#22335B",     // Budget/Meals tab
   inputBg: "#EDE3D6",
   inputText: "#0B1A2D",
   border: "rgba(0,0,0,0.18)",
@@ -24,8 +25,66 @@ export default function SetupBudgetMeals() {
   const [snackPolicy, setSnackPolicy] = useState("");
   const [eatOutRatio, setEatOutRatio] = useState("");
 
-  const goNext = () => navigate("/setup/health");
-  const goHome = () => navigate("/");
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  // เตรียม session token ถ้ายังไม่มี
+  useEffect(() => {
+    (async () => {
+      try {
+        let token = loadToken?.();
+        if (!token) {
+          const { token: t } = await api.startAnonSession();
+          saveToken?.(t);
+        }
+      } catch (e) {
+        setStatusMsg("Cannot start session: " + (e?.message || "unknown error"));
+      }
+    })();
+  }, []);
+
+  const validate = () => {
+    if (!budget || Number(budget) <= 0) return "Daily budget must be greater than 0.";
+    if (!mealsPerDay) return "Please select meals per day.";
+    const m = Number(mealsPerDay);
+    if (m < 2 || m > 6) return "Meals per day should be between 2–6.";
+    return "";
+  };
+
+  const goNext = async () => {
+    const err = validate();
+    if (err) {
+      setStatusMsg(err);
+      return;
+    }
+    setSaving(true);
+    setStatusMsg("Saving your budget & meal prefs...");
+
+    try {
+      const token = loadToken?.();
+      const payload = {
+        daily_budget_thb: Number(budget),
+        meals_per_day: Number(mealsPerDay),
+        snack_policy: snackPolicy || null,       // "None" | "Light snack (1/day)" | "Allow 2/day" | "Flexible"
+        eat_out_ratio: eatOutRatio || null,      // ข้อความสรุปนิสัยทานข้าว
+      };
+
+      await api.saveBudgetMeals(payload, token); // ⬅️ POST /onboarding/budget_meals
+      localStorage.setItem("onboarding_budget_meals", JSON.stringify({
+        daily_budget_thb: Number(budget), meals_per_day: Number(mealsPerDay),
+        snack_policy: snackPolicy, eat_out_ratio: eatOutRatio,
+      }));
+
+      setStatusMsg("Saved. Redirecting...");
+      navigate("/safety");                 // ไปสเต็ปถัดไป
+    } catch (e) {
+      setStatusMsg("Save failed: " + (e?.message || "unknown error"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const goBack = () => navigate("/diet");
 
   return (
     <div
@@ -77,6 +136,31 @@ export default function SetupBudgetMeals() {
         ))}
       </div>
 
+      {/* bubble สถานะ */}
+      {statusMsg && (
+        <div
+          style={{
+            position: "fixed",
+            top: 16,
+            right: 16,
+            fontSize: 12,
+            fontWeight: 700,
+            color: "#374151",
+            background: "rgba(0,0,0,0.04)",
+            border: `1px solid ${THEME.border}`,
+            borderRadius: 999,
+            padding: "6px 12px",
+            maxWidth: 360,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+          title={statusMsg}
+        >
+          {statusMsg}
+        </div>
+      )}
+
       {/* Card */}
       <div
         style={{
@@ -94,39 +178,37 @@ export default function SetupBudgetMeals() {
         </h2>
 
         <FormRow label="Daily budget">
-          <NumberInput value={budget} onChange={setBudget} placeholder="200" width={160} />
+          <NumberInput value={budget} onChange={setBudget} placeholder="200" width={160} disabled={saving} />
           <span style={{ marginLeft: 12, color: THEME.muted, fontWeight: 600 }}>THB</span>
         </FormRow>
 
         <FormRow label="Meals per day">
-          <Select value={mealsPerDay} onChange={setMealsPerDay} width={160}>
+          <NativeSelect value={mealsPerDay} onChange={setMealsPerDay} width={160} disabled={saving}>
             <option value="">Select…</option>
             {[2, 3, 4, 5, 6].map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
+              <option key={n} value={n}>{n}</option>
             ))}
-          </Select>
+          </NativeSelect>
         </FormRow>
 
         <FormRow label="Snack policy">
-          <Select value={snackPolicy} onChange={setSnackPolicy} width={200}>
+          <NativeSelect value={snackPolicy} onChange={setSnackPolicy} width={200} disabled={saving}>
             <option value="">Select…</option>
             <option>None</option>
             <option>Light snack (1/day)</option>
             <option>Allow 2/day</option>
             <option>Flexible</option>
-          </Select>
+          </NativeSelect>
         </FormRow>
 
         <FormRow label="Eat out vs home">
-          <Select value={eatOutRatio} onChange={setEatOutRatio} width={240}>
+          <NativeSelect value={eatOutRatio} onChange={setEatOutRatio} width={240} disabled={saving}>
             <option value="">Select…</option>
             <option>Mostly home-cooked</option>
             <option>Balanced (50/50)</option>
             <option>Mostly eat out</option>
             <option>Office canteen</option>
-          </Select>
+          </NativeSelect>
         </FormRow>
       </div>
 
@@ -139,10 +221,12 @@ export default function SetupBudgetMeals() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          opacity: saving ? 0.7 : 1,
+          pointerEvents: saving ? "none" : "auto",
         }}
       >
         <div
-          onClick={() => navigate("/diet")}
+          onClick={goBack}
           style={{
             display: "flex",
             alignItems: "center",
@@ -156,7 +240,7 @@ export default function SetupBudgetMeals() {
         </div>
 
         <div
-          onClick={() => navigate("/safety")}
+          onClick={goNext}
           style={{
             display: "flex",
             alignItems: "center",
@@ -165,9 +249,16 @@ export default function SetupBudgetMeals() {
             fontWeight: 700,
             cursor: "pointer",
           }}
+          title={saving ? "Saving..." : "Save and continue"}
         >
-          Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span>{" "}
-          <span style={{ fontSize: 20 }}>→</span>
+          {saving ? (
+            "Saving..."
+          ) : (
+            <>
+              Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span>{" "}
+              <span style={{ fontSize: 20 }}>→</span>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -192,13 +283,14 @@ function FormRow({ label, children }) {
   );
 }
 
-function NumberInput({ value, onChange, placeholder, width = 160 }) {
+function NumberInput({ value, onChange, placeholder, width = 160, disabled }) {
   return (
     <input
       type="number"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
+      disabled={disabled}
       style={{
         width,
         background: THEME.inputBg,
@@ -213,11 +305,12 @@ function NumberInput({ value, onChange, placeholder, width = 160 }) {
   );
 }
 
-function Select({ value, onChange, children, width = 180 }) {
+function NativeSelect({ value, onChange, children, width = 180, disabled }) {
   return (
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
+      disabled={disabled}
       style={{
         width,
         background: THEME.inputBg,

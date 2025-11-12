@@ -1,7 +1,8 @@
 // src/pages/SetupDiet.jsx
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Header from "./Header";
 import { useNavigate } from "react-router-dom";
+import { api, loadToken, saveToken } from "./api";
 
 const THEME = {
   bg: "#FAF7F2",
@@ -10,8 +11,8 @@ const THEME = {
   muted: "#3A4A5E",
   accent: "#1F3A93",
   chipBg: "#EAE3DA",
-  activeChip: "#6F5936",    // สีของแท็บ Diet
-  activeChip2: "#243252",   // สีของแท็บ Goals/Body ที่เคย active
+  activeChip: "#6F5936",    // Diet tab
+  activeChip2: "#243252",   // past active tabs
   inputBg: "#EDE3D6",
   inputText: "#0B1A2D",
   border: "rgba(0,0,0,0.18)",
@@ -26,8 +27,64 @@ export default function SetupDiet() {
   const [thaiRegion, setThaiRegion] = useState("");
   const [proteinPriority, setProteinPriority] = useState("");
 
-  const goNext = () => navigate("/setup/budget"); // หน้าถัดไปตามสเต็ป Budget/Meals
-  const goHome = () => navigate("/");
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  // เตรียม session token ถ้ายังไม่มี
+  useEffect(() => {
+    (async () => {
+      try {
+        let token = loadToken?.();
+        if (!token) {
+          const { token: t } = await api.startAnonSession();
+          saveToken?.(t);
+        }
+      } catch (e) {
+        setStatusMsg("Cannot start session: " + (e?.message || "unknown error"));
+      }
+    })();
+  }, []);
+
+  const validate = () => {
+    // อย่างน้อยควรเลือก dietPref เพื่อให้คำนวณเมนูได้เหมาะสม
+    if (!dietPref) return "Please select a dietary preference.";
+    return "";
+  };
+
+  const goNext = async () => {
+    const err = validate();
+    if (err) {
+      setStatusMsg(err);
+      return;
+    }
+    setSaving(true);
+    setStatusMsg("Saving your diet preferences...");
+
+    try {
+      const token = loadToken?.();
+      const payload = {
+        diet_preference: dietPref,           // "Balanced" | "Keto" | "Vegan" | ...
+        allergies: allergies || null,        // ข้อความคั่นด้วย comma ได้
+        spice_level: spice || null,          // "Mild" | "Medium" | "Hot"
+        thai_region: thaiRegion || null,     // "Central" | "Isan" | "North" | "South"
+        protein_priority: proteinPriority || null, // "High" | "Medium" | "Low"
+      };
+
+      await api.saveDiet(payload, token);    // ⬅️ POST /onboarding/diet
+      localStorage.setItem("onboarding_diet", JSON.stringify({
+        diet_preference: dietPref, allergies, spice_level: spice, thai_region: thaiRegion, protein_priority: proteinPriority,
+      }));
+
+      setStatusMsg("Saved. Redirecting...");
+      navigate("/budget");             // ไปหน้าถัดไป (Budget/Meals)
+    } catch (e) {
+      setStatusMsg("Save failed: " + (e?.message || "unknown error"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const goBack = () => navigate("/activity");
 
   return (
     <div
@@ -43,7 +100,7 @@ export default function SetupDiet() {
         position: "relative",
       }}
     >
-      {/* สีตอนคลุมข้อความให้ชัด ไม่เป็นสีขาว */}
+      {/* สีตอนคลุมข้อความให้ชัด */}
       <style>{`::selection{background:#C6D8FF;color:#0B1A2D}`}</style>
 
       <Header />
@@ -79,6 +136,31 @@ export default function SetupDiet() {
         ))}
       </div>
 
+      {/* bubble สถานะด้านบนขวา */}
+      {statusMsg && (
+        <div
+          style={{
+            position: "fixed",
+            top: 16,
+            right: 16,
+            fontSize: 12,
+            fontWeight: 700,
+            color: "#374151",
+            background: "rgba(0,0,0,0.04)",
+            border: `1px solid ${THEME.border}`,
+            borderRadius: 999,
+            padding: "6px 12px",
+            maxWidth: 360,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+          title={statusMsg}
+        >
+          {statusMsg}
+        </div>
+      )}
+
       {/* Card */}
       <div style={cardStyle}>
         <h2 style={h2Style}>Your eating style.</h2>
@@ -89,6 +171,7 @@ export default function SetupDiet() {
             onChange={setDietPref}
             placeholder="Balanced / Keto / Vegan / etc."
             width={220}
+            disabled={saving}
           />
         </FormRow>
 
@@ -97,7 +180,8 @@ export default function SetupDiet() {
             value={allergies}
             onChange={setAllergies}
             placeholder="e.g., peanuts, shellfish, lactose"
-            width={220}
+            width={260}
+            disabled={saving}
           />
         </FormRow>
 
@@ -107,6 +191,7 @@ export default function SetupDiet() {
             onChange={setSpice}
             placeholder="Mild / Medium / Hot"
             width={220}
+            disabled={saving}
           />
         </FormRow>
 
@@ -115,7 +200,8 @@ export default function SetupDiet() {
             value={thaiRegion}
             onChange={setThaiRegion}
             placeholder="Central / Isan / North / South"
-            width={220}
+            width={260}
+            disabled={saving}
           />
         </FormRow>
 
@@ -125,6 +211,7 @@ export default function SetupDiet() {
             onChange={setProteinPriority}
             placeholder="High / Medium / Low"
             width={220}
+            disabled={saving}
           />
         </FormRow>
       </div>
@@ -138,10 +225,12 @@ export default function SetupDiet() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          opacity: saving ? 0.7 : 1,
+          pointerEvents: saving ? "none" : "auto",
         }}
       >
         <div
-          onClick={() => navigate("/activity")}
+          onClick={goBack}
           style={{
             display: "flex",
             alignItems: "center",
@@ -155,7 +244,7 @@ export default function SetupDiet() {
         </div>
 
         <div
-          onClick={() => navigate("/budget")}
+          onClick={goNext}
           style={{
             display: "flex",
             alignItems: "center",
@@ -164,9 +253,16 @@ export default function SetupDiet() {
             fontWeight: 700,
             cursor: "pointer",
           }}
+          title={saving ? "Saving..." : "Save and continue"}
         >
-          Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span>{" "}
-          <span style={{ fontSize: 20 }}>→</span>
+          {saving ? (
+            "Saving..."
+          ) : (
+            <>
+              Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span>{" "}
+              <span style={{ fontSize: 20 }}>→</span>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -208,13 +304,14 @@ function FormRow({ label, children }) {
   );
 }
 
-function Input({ value, onChange, placeholder, width = 180 }) {
+function Input({ value, onChange, placeholder, width = 180, disabled }) {
   return (
     <input
       type="text"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
+      disabled={disabled}
       style={{
         width,
         background: THEME.inputBg,
@@ -229,13 +326,14 @@ function Input({ value, onChange, placeholder, width = 180 }) {
   );
 }
 
-function Select({ value, onChange, placeholder, width = 180 }) {
+function Select({ value, onChange, placeholder, width = 180, disabled }) {
   return (
     <input
       type="text"
       value={value}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder || "Select"}
+      disabled={disabled}
       style={{
         width,
         background: THEME.inputBg,

@@ -1,6 +1,8 @@
-import React, { useState } from "react";
+// src/app/SetupBody.jsx
+import React, { useEffect, useState } from "react";
 import Header from "./Header";
 import { useNavigate } from "react-router-dom";
+import { api, loadToken, saveToken } from "./api";
 
 const THEME = {
   bg: "#FAF7F2",
@@ -9,7 +11,6 @@ const THEME = {
   muted: "#3A4A5E",
   accent: "#1F3A93",
   activeStepBg: "#243252",
-  stepBg: "#B4975B",
   chipBg: "#EAE3DA",
   inputBg: "#F1E8DC",
   inputText: "#0B1A2D",
@@ -24,7 +25,66 @@ export default function SetupBody() {
   const [weight, setWeight] = useState("");
   const [goalWeight, setGoalWeight] = useState("");
 
-  const goNext = () => navigate("/setup/activity");
+  const [saving, setSaving] = useState(false);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  // เตรียม session token ถ้ายังไม่มี
+  useEffect(() => {
+    (async () => {
+      try {
+        let token = loadToken?.();
+        if (!token) {
+          const { token: t } = await api.startAnonSession();
+          saveToken?.(t);
+        }
+      } catch (e) {
+        setStatusMsg("Cannot start session: " + (e?.message || "unknown error"));
+      }
+    })();
+  }, []);
+
+  const validate = () => {
+    if (!sex) return "Please select sex.";
+    if (!age || Number(age) <= 0) return "Age must be greater than 0.";
+    if (!height || Number(height) <= 0) return "Height must be greater than 0.";
+    if (!weight || Number(weight) <= 0) return "Weight must be greater than 0.";
+    if (goalWeight && Number(goalWeight) <= 0) return "Goal weight must be greater than 0.";
+    return "";
+  };
+
+  const goNext = async () => {
+    const err = validate();
+    if (err) {
+      setStatusMsg(err);
+      return;
+    }
+    setSaving(true);
+    setStatusMsg("Saving your body profile...");
+
+    try {
+      const token = loadToken?.();
+      const payload = {
+        sex,                                  // "male" | "female" | "na"
+        age: Number(age),
+        height_cm: Number(height),
+        weight_kg: Number(weight),
+        goal_weight_kg: goalWeight ? Number(goalWeight) : null,
+      };
+      await api.saveBody(payload, token);     // ⬅️ เรียก backend
+      localStorage.setItem("onboarding_body", JSON.stringify({
+        sex, age, height_cm: height, weight_kg: weight, goal_weight_kg: goalWeight,
+      }));
+
+      setStatusMsg("Saved. Redirecting...");
+      navigate("/activity");            // ไปหน้าถัดไป (ปรับตาม route คุณ)
+    } catch (e) {
+      setStatusMsg("Save failed: " + (e?.message || "unknown error"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const goBackGoal = () => navigate("/goal");
   const goHome = () => navigate("/");
 
   return (
@@ -86,8 +146,34 @@ export default function SetupBody() {
           border: `1px solid ${THEME.border}`,
           padding: "28px 36px 36px",
           textAlign: "left",
+          position: "relative",
         }}
       >
+        {/* status bubble */}
+        {statusMsg && (
+          <div
+            style={{
+              position: "absolute",
+              top: 12,
+              right: 16,
+              fontSize: 12,
+              fontWeight: 700,
+              color: "#374151",
+              background: "rgba(0,0,0,0.04)",
+              border: `1px solid ${THEME.border}`,
+              borderRadius: 999,
+              padding: "4px 10px",
+              maxWidth: 320,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            }}
+            title={statusMsg}
+          >
+            {statusMsg}
+          </div>
+        )}
+
         <h2 style={{ color: THEME.text, fontSize: 22, fontWeight: 800, marginBottom: 6 }}>
           Tell us about your body
         </h2>
@@ -95,8 +181,9 @@ export default function SetupBody() {
           This helps us estimate your daily calories and goals.
         </p>
 
-        {/* Sex */}
+        {/* Form grid */}
         <div style={{ display: "grid", gridTemplateColumns: "140px 1fr", rowGap: 14, columnGap: 14 }}>
+          {/* Sex */}
           <div style={{ color: THEME.text, fontWeight: 600, paddingTop: 4 }}>Sex</div>
           <div style={{ display: "flex", flexDirection: "column", gap: 8, color: THEME.text }}>
             {[
@@ -112,6 +199,7 @@ export default function SetupBody() {
                   checked={sex === opt.value}
                   onChange={(e) => setSex(e.target.value)}
                   style={{ accentColor: "#1F3A93" }}
+                  disabled={saving}
                 />
                 {opt.label}
               </label>
@@ -127,6 +215,8 @@ export default function SetupBody() {
               onChange={(e) => setAge(e.target.value)}
               placeholder="25"
               style={inputStyle}
+              disabled={saving}
+              min="1"
             />
             <span style={{ color: THEME.muted }}>years</span>
           </div>
@@ -140,6 +230,8 @@ export default function SetupBody() {
               onChange={(e) => setHeight(e.target.value)}
               placeholder="170"
               style={inputStyle}
+              disabled={saving}
+              min="1"
             />
             <span style={{ color: THEME.muted }}>cm.</span>
           </div>
@@ -153,6 +245,8 @@ export default function SetupBody() {
               onChange={(e) => setWeight(e.target.value)}
               placeholder="65"
               style={inputStyle}
+              disabled={saving}
+              min="1"
             />
             <span style={{ color: THEME.muted }}>kg.</span>
           </div>
@@ -166,6 +260,8 @@ export default function SetupBody() {
               onChange={(e) => setGoalWeight(e.target.value)}
               placeholder="60"
               style={inputStyle}
+              disabled={saving}
+              min="1"
             />
             <span style={{ color: THEME.muted }}>kg.</span>
           </div>
@@ -181,20 +277,23 @@ export default function SetupBody() {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          opacity: saving ? 0.7 : 1,
+          pointerEvents: saving ? "none" : "auto",
         }}
       >
         <div
-          onClick={() => navigate("/goal")}
+          onClick={goBackGoal}
           style={{ display: "flex", alignItems: "center", gap: 8, color: THEME.accent, fontWeight: 700, cursor: "pointer" }}
         >
           <span style={{ fontSize: 20 }}>←</span> Back
         </div>
 
         <div
-          onClick={() => navigate("/activity")}
+          onClick={goNext}
           style={{ display: "flex", alignItems: "center", gap: 8, color: THEME.accent, fontWeight: 700, cursor: "pointer" }}
+          title={saving ? "Saving..." : "Save and continue"}
         >
-          Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span> <span style={{ fontSize: 20 }}>→</span>
+          {saving ? "Saving..." : <>Next / <span style={{ color: "#3B5DD9" }}>Generate Plan</span> <span style={{ fontSize: 20 }}>→</span></>}
         </div>
       </div>
     </div>
